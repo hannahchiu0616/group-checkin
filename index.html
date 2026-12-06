@@ -755,15 +755,28 @@ function render() {
   }
 }
 
-async function load() {
+/* ---------- 秒開：瀏覽器記住上一次的資料 ----------
+   打開網站時先用記住的資料馬上顯示，背景再跟 Google 拿最新的，拿到就自動更新畫面 */
+const CACHE_KEY = () => "data:" + location.pathname.replace(/[^/]*$/, "") + ":" + G;
+let FRESH = false;   // 已經拿到最新資料（之後就不用記住的舊資料蓋掉）
+function readCache() {
+  try { const d = JSON.parse(store.get(CACHE_KEY()) || "null"); return d && d.ok ? d : null; } catch (e) { return null; }
+}
+function saveCache(d) {
+  try { const t = JSON.stringify(d); if (t.length < 3e6) store.set(CACHE_KEY(), t); } catch (e) {}
+}
+
+async function load(cached) {
+  if (cached && FRESH) return false;
   try {
-    let d;
-    for (let i = 0; i < 3; i++) {   // 連線失敗自動重試
+    let d = cached;
+    for (let i = 0; !cached && i < 3; i++) {   // 連線失敗自動重試
       try { d = await (await fetch(`${API}?g=${encodeURIComponent(G)}&_=${Date.now()}`)).json(); break; }
       catch (e) { if (i === 2) throw new Error("連線失敗，請重新整理網頁再試一次"); await new Promise(ok => setTimeout(ok, 1500)); }
     }
     if (!d.ok) throw new Error(d.error || "讀不到資料");
     DATA = d;
+    if (!cached) { FRESH = true; saveCache(d); }
     SETTINGS = readSettings(d);
     const mNames = SETTINGS.monthly.map(x => x.name);
     const recs = toRecords(d["回報"] || []).filter(r => !mNames.includes(r.item));   // 每月定課另外算
@@ -1474,6 +1487,12 @@ if (OWNER_MODE) {
   onLogin = openAdmin;
   setKind("daily");
   showTab(location.hash.slice(1));
+  const cached = readCache();
+  if (cached) load(cached).then(ok => {
+    if (!ok) return;
+    setKind(reportKind);
+    if (!FRESH) $("banner").insertAdjacentHTML("afterbegin", `<div class="banner info">資料更新中…</div>`);
+  });
   load().then(ok => { if (ok) setKind(reportKind); });
 }
 
