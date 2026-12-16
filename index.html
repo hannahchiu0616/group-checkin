@@ -70,6 +70,10 @@ td.zero{color:var(--ok);font-weight:700}
 .pay-names button{white-space:normal;line-height:1.3}
 .pay-names button small{display:block;font-size:.75rem;font-weight:700;color:var(--bad)}
 .pay-names button.settled{opacity:.35}
+.pay-names button.claimed{border:2px solid var(--late);background:var(--late-bg)}
+.pay-names button.claimed small{color:var(--late)}
+.owe-alert.pending{background:var(--late-bg);color:var(--late)}
+.claim-btn{display:block;margin:10px auto 0;background:var(--bad);color:#fff;border:0;border-radius:8px;padding:8px 18px;font-weight:700;font-size:1rem}
 .pay-names button.settled[aria-pressed="true"]{opacity:1}
 .pay-names button[aria-pressed="true"] small{color:#fff}
 .pay-names button.settled small{color:var(--muted);font-weight:500}
@@ -628,6 +632,12 @@ function unpaidOf(m, withCurrent = false) {
   }
   return { total: list.reduce((a, x) => a + x.owe, 0), list };
 }
+// 成員按過「我已繳費」、等管理員確認的：名字|月份
+function claimMap() {
+  const o = {};
+  for (const r of (DATA && DATA["繳費申報"]) || []) o[r[1] + "|" + r[2]] = r[0];
+  return o;
+}
 const oweText = u => u.list.map(x => `${+x.ym.slice(5)} 月 $${x.owe.toLocaleString()}`).join("、");
 
 /* ---------- 畫面 ---------- */
@@ -857,7 +867,12 @@ function updateReport() {
   // 每日回報：還沒繳清功德金的人，點名字就跳出醒目的提醒
   const me = reportKind === "daily" && n && MODEL && MODEL.members.find(x => x.name === n), owe = me ? unpaidOf(me) : null;
   if (owe && owe.total) {
-    $("oweAlert").innerHTML = `請儘快繳交${esc(S.fineName)} $${owe.total.toLocaleString()}<small>${esc(oweText(owe))}</small>`;
+    const cl = claimMap(), pending = owe.list.every(x => cl[me.name + "|" + x.ym]);
+    $("oweAlert").classList.toggle("pending", pending);
+    $("oweAlert").innerHTML = pending
+      ? `已回報繳費 $${owe.total.toLocaleString()}，等管理員確認中<small>${esc(oweText(owe))}</small>`
+      : `請儘快繳交${esc(S.fineName)} $${owe.total.toLocaleString()}<small>${esc(oweText(owe))}</small>
+         <button type="button" class="claim-btn" data-claim="${esc(me.name)}">我已繳費</button>`;
     $("oweAlert").hidden = false;
   }
   if (reportKind === "class") {
@@ -888,12 +903,31 @@ function updateReport() {
   $("reportHint").textContent = hint;
   showMine(n);
 }
+// 成員按「我已繳費」：記成確認中，管理員在繳款回報確認
+$("oweAlert").onclick = async e => {
+  const b = e.target.closest("[data-claim]");
+  if (!b) return;
+  const m = MODEL.members.find(x => x.name === b.dataset.claim), u = m && unpaidOf(m);
+  if (!u || !u.total) return;
+  if (!confirm(`${m.name} 已經繳交${SETTINGS.fineName} $${u.total.toLocaleString()}（${oweText(u)}）？\n管理員確認後，提醒就會消失。`)) return;
+  b.disabled = true; b.textContent = "送出中…";
+  try {
+    const res = await fetch(API, { method: "POST", body: JSON.stringify({ g: G, action: "claimPaid", name: m.name, months: u.list.map(x => x.ym) }) });
+    const r = await res.json();
+    if (!r.ok) throw new Error(r.error || "送出失敗");
+    reportMsg(`✅ 已回報繳費，等管理員確認`, "ok");
+    await load();
+  } catch (err) {
+    reportMsg(`送出失敗：${esc(err.message)}，請再試一次`, "err");
+    b.disabled = false; b.textContent = "我已繳費";
+  }
+};
 // 繳款回報（管理員）：先選月份，每個名字下面是那個月的金額，已繳或不用繳的變淡；選人後按確認記錄已繳。
 // 這是唯一記錄繳款的地方，本月結算的「繳交」欄直接照這裡顯示
 let pickedPay = [], PAYM = "";   // 選了哪些人（複選）、看哪個月
 function payRow(m) {
   const owe = monthTotal(m, PAYM).owe, paid = paidMap()[m.name + "|" + PAYM];
-  return { m, owe, paid };
+  return { m, owe, paid, claimed: !paid && !!claimMap()[m.name + "|" + PAYM] };   // claimed：成員說已繳、等確認
 }
 function renderPayList() {
   if (!MODEL) return;
@@ -914,8 +948,9 @@ function renderPayList() {
   const list = MODEL.members.map(payRow).filter(({ m, owe, paid }) => owe || paid || !MODEL.exitedBefore(m, PAYM + "-01"));
   pickedPay = pickedPay.filter(n => list.some(({ m }) => m.name === n));
   const due = list.reduce((a, r) => a + r.owe, 0), got = list.filter(r => r.paid).reduce((a, r) => a + r.owe, 0);
-  $("paySum").textContent = `${+PAYM.slice(5)} 月應繳 $${due.toLocaleString()}，已繳 $${got.toLocaleString()}，還沒繳 $${(due - got).toLocaleString()}` ;
-  $("payList").innerHTML = list.map(({ m, owe, paid }) => `<button type="button" data-pay="${esc(m.name)}" class="${owe && !paid ? "" : "settled"}" aria-pressed="${pickedPay.includes(m.name)}">${esc(m.name)}<small>${paid ? `已繳${owe ? ` $${owe.toLocaleString()}` : ""}` : owe ? `$${owe.toLocaleString()}` : "不用繳"}</small></button>`).join("") ||
+  const nClaim = list.filter(r => r.claimed && r.owe).length;
+  $("paySum").textContent = (nClaim ? `有 ${nClaim} 人回報已繳費（黃色框），確認收到後選他們按確認。` : "") + `${+PAYM.slice(5)} 月應繳 $${due.toLocaleString()}，已繳 $${got.toLocaleString()}，還沒繳 $${(due - got).toLocaleString()}` ;
+  $("payList").innerHTML = list.map(({ m, owe, paid, claimed }) => `<button type="button" data-pay="${esc(m.name)}" class="${owe && !paid ? (claimed ? "claimed" : "") : "settled"}" aria-pressed="${pickedPay.includes(m.name)}" title="${claimed ? "成員回報已繳費，等你確認" : ""}">${esc(m.name)}<small>${paid ? `已繳${owe ? ` $${owe.toLocaleString()}` : ""}` : owe ? `$${owe.toLocaleString()}` : "不用繳"}</small>${claimed ? "<small>確認中</small>" : ""}</button>`).join("") ||
     `<p class="hint">還沒有成員</p>`;
   updatePayConfirm();
 }
