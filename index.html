@@ -240,7 +240,9 @@ button.sm{padding:4px 9px;font-size:.85rem}
     </div>
     <!-- 繳款回報：只有管理員登入後看得到 -->
     <div data-kind-panel="pay" hidden>
-      <p class="hint" style="margin:12px 0 8px">選要記錄的人（可以複選），再按下面的「確認繳款」，「本月結算」的繳交欄會跟著更新。名字下面是還沒繳的金額（含這個月）；變淡的是已繳清或不用繳。記錯了，選變淡的名字再確認，可以取消他最近一次的已繳。</p>
+      <div class="field" style="margin-top:12px"><label for="payMonth">月份</label><select id="payMonth"></select></div>
+      <p class="hint" id="paySum" style="margin:8px 0"></p>
+      <p class="hint" style="margin:0 0 8px">選要記錄的人（可以複選），再按下面的「確認繳款」，記的是上面選的月份，「本月結算」的繳交欄會跟著更新。名字下面是那個月的金額；變淡的是那個月已繳或不用繳。記錯了，選變淡（已繳）的名字再確認，就會取消那個月的已繳。</p>
       <div class="names pay-names" id="payList"></div>
       <button type="button" class="report-btn" id="payConfirm" disabled>確認繳款</button>
     </div>
@@ -886,25 +888,36 @@ function updateReport() {
   $("reportHint").textContent = hint;
   showMine(n);
 }
-// 繳款回報（管理員）：每個名字下面是還沒繳的金額（含這個月），已繳清的變淡；點名字記錄已繳。
+// 繳款回報（管理員）：先選月份，每個名字下面是那個月的金額，已繳或不用繳的變淡；選人後按確認記錄已繳。
 // 這是唯一記錄繳款的地方，本月結算的「繳交」欄直接照這裡顯示
-let pickedPay = [];   // 繳款回報：選了哪些人（複選）
-const lastPaidMonth = name => Object.keys(paidMap()).filter(k => k.startsWith(name + "|")).map(k => k.split("|")[1]).sort().pop();
+let pickedPay = [], PAYM = "";   // 選了哪些人（複選）、看哪個月
+function payRow(m) {
+  const owe = monthTotal(m, PAYM).owe, paid = paidMap()[m.name + "|" + PAYM];
+  return { m, owe, paid };
+}
 function renderPayList() {
   if (!MODEL) return;
-  const list = MODEL.members.map(m => ({ m, u: unpaidOf(m, true) })).filter(({ m, u }) => u.total || !MODEL.exitedBefore(m, MODEL.current));
+  // 月份：預設停在最近一個已經結束的月份（要收錢的那個月）
+  const months = MODEL.months.slice().reverse(), cur = nowDay().slice(0, 7);
+  if (!months.includes(PAYM)) PAYM = months.find(y => y < cur) || months[0];
+  $("payMonth").innerHTML = months.map(y => `<option value="${y}" ${y === PAYM ? "selected" : ""}>${y.replace("-", " 年 ")} 月${y === cur ? "（進行中）" : ""}</option>`).join("");
+  const list = MODEL.members.map(payRow).filter(({ m, owe, paid }) => owe || paid || !MODEL.exitedBefore(m, PAYM + "-01"));
   pickedPay = pickedPay.filter(n => list.some(({ m }) => m.name === n));
-  $("payList").innerHTML = list.map(({ m, u }) => `<button type="button" data-pay="${esc(m.name)}" class="${u.total ? "" : "settled"}" aria-pressed="${pickedPay.includes(m.name)}" title="${esc(u.total ? oweText(u) : "沒有要繳的")}">${esc(m.name)}<small>${u.total ? `$${u.total.toLocaleString()}` : "已繳清"}</small></button>`).join("") ||
+  const due = list.reduce((a, r) => a + r.owe, 0), got = list.filter(r => r.paid).reduce((a, r) => a + r.owe, 0);
+  $("paySum").textContent = `${+PAYM.slice(5)} 月應繳 $${due.toLocaleString()}，已繳 $${got.toLocaleString()}，還沒繳 $${(due - got).toLocaleString()}` +
+    (PAYM === cur ? "（這個月還沒結束，金額還會變）" : "");
+  $("payList").innerHTML = list.map(({ m, owe, paid }) => `<button type="button" data-pay="${esc(m.name)}" class="${owe && !paid ? "" : "settled"}" aria-pressed="${pickedPay.includes(m.name)}">${esc(m.name)}<small>${paid ? `已繳${owe ? ` $${owe.toLocaleString()}` : ""}` : owe ? `$${owe.toLocaleString()}` : "不用繳"}</small></button>`).join("") ||
     `<p class="hint">還沒有成員</p>`;
   updatePayConfirm();
 }
+$("payMonth").onchange = () => { PAYM = $("payMonth").value; pickedPay = []; reportMsg(""); renderPayList(); };
 // 確認鈕上寫選了幾個人、合計多少
 function updatePayConfirm() {
-  const us = pickedPay.map(n => unpaidOf(MODEL.members.find(x => x.name === n), true));
-  const total = us.reduce((a, u) => a + u.total, 0), cancel = us.filter(u => !u.total).length;
+  const rows = pickedPay.map(n => payRow(MODEL.members.find(x => x.name === n)));
+  const total = rows.filter(r => !r.paid).reduce((a, r) => a + r.owe, 0), cancel = rows.filter(r => r.paid).length;
   $("payConfirm").disabled = !pickedPay.length;
   $("payConfirm").textContent = !pickedPay.length ? "確認繳款" :
-    `確認繳款（${pickedPay.length} 人${total ? `，合計 $${total.toLocaleString()}` : ""}${cancel ? `，${cancel} 人取消已繳` : ""}）`;
+    `確認繳款（${+PAYM.slice(5)} 月，${pickedPay.length} 人${total ? `，合計 $${total.toLocaleString()}` : ""}${cancel ? `，${cancel} 人取消已繳` : ""}）`;
 }
 $("payList").onclick = e => {
   const b = e.target.closest("[data-pay]");
@@ -916,20 +929,18 @@ $("payList").onclick = e => {
   updatePayConfirm();
 };
 $("payConfirm").onclick = async () => {
-  // 每個選的人：還沒繳的 → 全部記成已繳；已繳清的 → 取消最近一次的已繳（記錯的時候用）
-  const plan = pickedPay.map(n => {
-    const m = MODEL.members.find(x => x.name === n), u = unpaidOf(m, true);
-    if (u.total) return { n, text: `${n} $${u.total.toLocaleString()}（${oweText(u)}）`, todo: u.list.map(x => ({ month: x.ym, paid: true })) };
-    const last = lastPaidMonth(n);
-    return last ? { n, text: `取消 ${n} ${+last.slice(5)} 月的已繳`, todo: [{ month: last, paid: false }] } : null;
-  }).filter(Boolean);
-  if (!plan.length) return reportMsg(`選的人沒有要繳的${esc(SETTINGS.fineName)}`);
+  // 選的人：那個月還沒繳的 → 記成已繳；那個月已繳的 → 取消已繳（記錯的時候用）；不用繳的 → 略過
+  const mo = +PAYM.slice(5);
+  const plan = pickedPay.map(n => payRow(MODEL.members.find(x => x.name === n))).map(({ m, owe, paid }) =>
+    paid ? { n: m.name, text: `取消 ${m.name} ${mo} 月的已繳`, paid: false }
+      : owe ? { n: m.name, text: `${m.name} ${mo} 月 $${owe.toLocaleString()}`, paid: true } : null).filter(Boolean);
+  if (!plan.length) return reportMsg(`選的人 ${mo} 月沒有要繳的${esc(SETTINGS.fineName)}`);
   if (!confirm(`確認以下繳款？\n\n${plan.map(p => p.text).join("\n")}`)) return;
   $("payConfirm").disabled = true;
   reportMsg("記錄中…");
   try {
-    for (const p of plan) for (const x of p.todo) await api({ action: "setPaid", name: p.n, ...x });
-    reportMsg(`✅ 已記錄：${esc(plan.map(p => p.n).join("、"))}`, "ok");
+    for (const p of plan) await api({ action: "setPaid", name: p.n, month: PAYM, paid: p.paid });
+    reportMsg(`✅ 已記錄 ${mo} 月：${esc(plan.map(p => p.n).join("、"))}`, "ok");
     pickedPay = [];
     await load();
   } catch (err) {
