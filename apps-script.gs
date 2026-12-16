@@ -43,7 +43,8 @@ function book(g) {
 function tab(ss, name) {
   let sh = ss.getSheetByName(name);
   if (!sh) {
-    sh = ss.insertSheet(name);
+    // 兩個人同時第一次用到這個分頁時，另一邊可能剛好已經建好：那就直接用建好的
+    try { sh = ss.insertSheet(name); } catch (e) { sh = ss.getSheetByName(name); if (!sh) throw e; return sh; }
     sh.getRange(1, 1, sh.getMaxRows(), Math.min(sh.getMaxColumns(), 10)).setNumberFormat("@");
     sh.getRange(1, 1, 1, TABS[name].length).setValues([TABS[name]]).setFontWeight("bold");
     sh.setFrozenRows(1);
