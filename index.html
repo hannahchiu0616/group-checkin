@@ -898,16 +898,23 @@ function payRow(m) {
 function renderPayList() {
   if (!MODEL) return;
   // 月份：預設停在最近一個已經結束的月份（要收錢的那個月）
-  // 只列已經結束的月份（這個月還在計算中，不能先收）；還沒有結束的月份時才先顯示這個月
-  const cur = nowDay().slice(0, 7), done = MODEL.months.filter(y => y < cur).reverse();
-  const months = done.length ? done : [cur];
-  if (!months.includes(PAYM)) PAYM = months.find(y => y < cur) || months[0];
-  $("payMonth").innerHTML = months.map(y => `<option value="${y}" ${y === PAYM ? "selected" : ""}>${y.replace("-", " 年 ")} 月${y === cur ? "（進行中）" : ""}</option>`).join("");
+  // 只列已經結算完的月份（這個月還在計算中，月底結算後才出現）
+  const cur = nowDay().slice(0, 7), months = MODEL.months.filter(y => y < cur).reverse();
+  if (!months.length) {
+    PAYM = ""; pickedPay = [];
+    $("payMonth").innerHTML = `<option>還沒有結算完的月份</option>`; $("payMonth").disabled = true;
+    $("paySum").textContent = "這個月還在計算中，月底結算後才能記錄繳款。";
+    $("payList").innerHTML = "";
+    updatePayConfirm();
+    return;
+  }
+  $("payMonth").disabled = false;
+  if (!months.includes(PAYM)) PAYM = months[0];
+  $("payMonth").innerHTML = months.map(y => `<option value="${y}" ${y === PAYM ? "selected" : ""}>${y.replace("-", " 年 ")} 月</option>`).join("");
   const list = MODEL.members.map(payRow).filter(({ m, owe, paid }) => owe || paid || !MODEL.exitedBefore(m, PAYM + "-01"));
   pickedPay = pickedPay.filter(n => list.some(({ m }) => m.name === n));
   const due = list.reduce((a, r) => a + r.owe, 0), got = list.filter(r => r.paid).reduce((a, r) => a + r.owe, 0);
-  $("paySum").textContent = `${+PAYM.slice(5)} 月應繳 $${due.toLocaleString()}，已繳 $${got.toLocaleString()}，還沒繳 $${(due - got).toLocaleString()}` +
-    (PAYM === cur ? "（這個月還在計算中，金額還會變）" : "");
+  $("paySum").textContent = `${+PAYM.slice(5)} 月應繳 $${due.toLocaleString()}，已繳 $${got.toLocaleString()}，還沒繳 $${(due - got).toLocaleString()}` ;
   $("payList").innerHTML = list.map(({ m, owe, paid }) => `<button type="button" data-pay="${esc(m.name)}" class="${owe && !paid ? "" : "settled"}" aria-pressed="${pickedPay.includes(m.name)}">${esc(m.name)}<small>${paid ? `已繳${owe ? ` $${owe.toLocaleString()}` : ""}` : owe ? `$${owe.toLocaleString()}` : "不用繳"}</small></button>`).join("") ||
     `<p class="hint">還沒有成員</p>`;
   updatePayConfirm();
