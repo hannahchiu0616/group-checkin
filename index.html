@@ -245,6 +245,7 @@ button.sm{padding:4px 9px;font-size:.85rem}
     <!-- 繳款回報：只有管理員登入後看得到 -->
     <div data-kind-panel="pay" hidden>
       <div class="field" style="margin-top:12px"><label for="payMonth">月份</label><select id="payMonth"></select></div>
+      <label class="hint" style="display:flex;align-items:center;gap:6px;margin-top:6px"><input type="checkbox" id="payShowAll" style="width:auto;margin:0"> 顯示已收齊的月份（要修改時才勾）</label>
       <p class="hint" id="paySum" style="margin:8px 0"></p>
       <p class="hint" style="margin:0 0 8px">選要記錄的人（可以複選），再按下面的「確認繳款」，記的是上面選的月份，「本月結算」的繳交欄會跟著更新。名字下面是那個月的金額；變淡的是那個月已繳或不用繳。記錯了，選變淡（已繳）的名字再確認，就會取消那個月的已繳。</p>
       <div class="names pay-names" id="payList"></div>
@@ -415,6 +416,7 @@ function readSettings(d) {
     startDate: s["開始計算日"] || "", fine: int(s["每次罰款"], 0), freePerMonth: int(s["每月免死次數"], 0), freeFrom: s["免死從"] || "",
     cutoff: s["切換時間"] || "12:00", exName: (s["免除名稱"] || "").trim(), exBefore: int(s["免除提前天數"], 0), rules: s["規則說明"] || "",
     keepMonths: int(s["保留月數"], 0),
+    payFrom: normMonth(s["繳款從"]),   // 繳款從哪個月開始記錄（更早的月份不列入繳款回報和繳費提醒）
     // 打卡項目：任務名稱用「、」隔開就是好幾項，每項分開算、分開罰
     items: (s["任務名稱"] || "任務").split(/[、,，\/]+/).map(x => x.trim()).filter(Boolean),
     // 每月定課：一行一項「名稱|每月幾號前|罰款|從哪天開始算」，例如「痛的參解|5|500|2026-11-06」（開始日可以空白）
@@ -627,6 +629,7 @@ function unpaidOf(m, withCurrent = false) {
   const cur = nowDay().slice(0, 7), paid = paidMap(), list = [];
   for (const ym of MODEL.months) {
     if (ym > cur || (ym === cur && !withCurrent)) continue;
+    if (SETTINGS.payFrom && ym < SETTINGS.payFrom) continue;   // 繳款從這個月才開始記錄
     const owe = monthTotal(m, ym).owe;
     if (owe > 0 && !paid[m.name + "|" + ym]) list.push({ ym, owe });
   }
@@ -719,6 +722,7 @@ function render() {
   const paid = paidMap();
   $("sumHint").textContent = "要看以前的月份，改最上面的「月份」。「繳交」欄會依管理員在回報專區「繳款回報」的記錄自動更新。";
   const payCell = (m, t) => {
+    if (S.payFrom && ym < S.payFrom) return `<td class="num zero">—</td>`;   // 繳款還沒開始記錄的月份
     const p = paid[m.name + "|" + ym], when = p && /^\d{4}-/.test(p) ? ` ${md(p)}` : "";
     if (!t.owe && !p) return `<td class="num zero">—</td>`;
     return `<td class="num ${p ? "paid-ok" : "money"}">${p ? `✓ 已繳${when}` : "未繳"}</td>`;
@@ -933,11 +937,15 @@ function renderPayList() {
   if (!MODEL) return;
   // 月份：預設停在最近一個已經結束的月份（要收錢的那個月）
   // 只列已經結算完的月份（這個月還在計算中，月底結算後才出現）
-  const cur = nowDay().slice(0, 7), months = MODEL.months.filter(y => y < cur).reverse();
+  // 全部收齊的月份就不列（太多了），要修改時勾「顯示已收齊的月份」
+  const cur = nowDay().slice(0, 7), paidM = paidMap(), showAll = $("payShowAll").checked;
+  const months = MODEL.months.filter(y => y < cur && !(SETTINGS.payFrom && y < SETTINGS.payFrom))
+    .filter(y => showAll || MODEL.members.some(m => monthTotal(m, y).owe > 0 && !paidM[m.name + "|" + y]))
+    .reverse();
   if (!months.length) {
     PAYM = ""; pickedPay = [];
-    $("payMonth").innerHTML = `<option>還沒有結算完的月份</option>`; $("payMonth").disabled = true;
-    $("paySum").textContent = "這個月還在計算中，月底結算後才能記錄繳款。";
+    $("payMonth").innerHTML = `<option>沒有要收的月份</option>`; $("payMonth").disabled = true;
+    $("paySum").textContent = "已經結算的月份都收齊了；這個月還在計算中，月底結算後才會出現。";
     $("payList").innerHTML = "";
     updatePayConfirm();
     return;
@@ -954,6 +962,7 @@ function renderPayList() {
     `<p class="hint">還沒有成員</p>`;
   updatePayConfirm();
 }
+$("payShowAll").onchange = () => { pickedPay = []; reportMsg(""); renderPayList(); };
 $("payMonth").onchange = () => { PAYM = $("payMonth").value; pickedPay = []; reportMsg(""); renderPayList(); };
 // 確認鈕上寫選了幾個人、合計多少
 function updatePayConfirm() {
@@ -1221,6 +1230,7 @@ function secSettings() {
       ["每次罰款", "每次缺交罰多少元（每項分開算）", "number", "每天的定課每一項沒做各罰這個金額，例如 100：打拳沒做罰 100、觀心書沒做也罰 100"],
       ["每月免死次數", "每項定課每人每月免死次數", "number", "每天的定課每一項各自有這麼多次，不是加起來。例如 8：打拳 8 次、觀心書 8 次，共 16 次。每月定課（例如痛的參解）不能用免死抵。0＝沒有免死"],
       ["免死從", "免死次數從哪個月開始", "month", "空白＝一開始就有"],
+      ["繳款從", "繳款從哪個月開始記錄", "month", "這個月以前的功德金不列入繳款回報和繳費提醒；空白＝全部都算"],
     ]],
     ["免回報方式", [
       ["免除名稱", "名稱", "text", "例如：大堂課、請假；空白＝不用這個功能"],
