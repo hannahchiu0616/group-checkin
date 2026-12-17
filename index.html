@@ -1139,8 +1139,8 @@ function showLoginState() {
 $("copySum").onclick = async () => {
   const ym = $("month").value;
   const owe = ROWS.filter(r => r.t.owe), zero = ROWS.filter(r => !r.t.owe);
-  // 只列要繳費的人（$0 的不列），已經繳了的後面註明（已繳），自己按了「我已繳費」還沒確認的註明（確認中）
-  const text = [`${+ym.slice(5)} 月`, ...(owe.length ? owe.map(r => `${r.m.name} $${r.t.owe}${paidMap()[r.m.name + "|" + ym] ? "（已繳）" : claimMap()[r.m.name + "|" + ym] ? "（確認中）" : ""}`) : ["大家都不用繳，全勤優秀！"])].join("\n");
+  // 只列要繳費的人（$0 的不列），已經繳了的後面註明（已繳）
+  const text = [`${+ym.slice(5)} 月`, ...(owe.length ? owe.map(r => `${r.m.name} $${r.t.owe}${paidMap()[r.m.name + "|" + ym] ? "（已繳）" : ""}`) : ["大家都不用繳，全勤優秀！"])].join("\n");
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
     // 有些瀏覽器不給直接寫剪貼簿：改用選取文字複製
