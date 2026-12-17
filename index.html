@@ -1139,8 +1139,9 @@ function showLoginState() {
 $("copySum").onclick = async () => {
   const ym = $("month").value;
   const owe = ROWS.filter(r => r.t.owe), zero = ROWS.filter(r => !r.t.owe);
-  // 有罰款的照名單順序在前（已經繳了的註明（已繳）），$0 的放最下面
-  const text = [`${+ym.slice(5)} 月`, ...owe.map(r => `${r.m.name} $${r.t.owe}${paidMap()[r.m.name + "|" + ym] ? "（已繳）" : ""}`), ...zero.map(r => `${r.m.name} $0｜全勤，優秀！`)].join("\n");
+  // 只列還沒繳罰款的人（已繳和 $0 的都不列），照名單順序
+  const paid = paidMap(), unpaid = owe.filter(r => !paid[r.m.name + "|" + ym]);
+  const text = [`${+ym.slice(5)} 月`, ...(unpaid.length ? unpaid.map(r => `${r.m.name} $${r.t.owe}`) : ["大家都繳清了"])].join("\n");
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
     // 有些瀏覽器不給直接寫剪貼簿：改用選取文字複製
